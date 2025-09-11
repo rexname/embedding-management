@@ -176,14 +176,17 @@ class EmbeddingCRUD:
         """Create a new embedding"""
         try:
             async with db.pool.acquire() as conn:
+                # Convert embedding vector to string format for pgvector
+                vector_str = str(embedding_vector)
+                
                 row = await conn.fetchrow(
                     """
                     INSERT INTO embeddings (document_id, user_id, model_name, provider_name, embedding_vector)
-                    VALUES ($1, $2, $3, $4, $5)
+                    VALUES ($1, $2, $3, $4, $5::vector)
                     RETURNING id, document_id, user_id, model_name, provider_name, is_active, created_at
                     """,
                     embedding_data.document_id, embedding_data.user_id, 
-                    embedding_data.model_name, embedding_data.provider_name, embedding_vector
+                    embedding_data.model_name, embedding_data.provider_name, vector_str
                 )
                 
                 return EmbeddingResponse(

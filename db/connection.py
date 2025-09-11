@@ -24,37 +24,9 @@ class DatabaseConnection:
             )
             logger.info("Database connection pool established")
             
-            # Initialize database schema
-            await self._init_schema()
-            
         except Exception as e:
             logger.error(f"Failed to connect to database: {e}")
             raise
-    
-    async def _init_schema(self):
-        """Initialize database schema with pgvector extension"""
-        async with self.pool.acquire() as conn:
-            # Create pgvector extension
-            await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-            
-            # Create documents table
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS documents (
-                    id SERIAL PRIMARY KEY,
-                    title VARCHAR(255) NOT NULL,
-                    content TEXT NOT NULL,
-                    embedding vector(1536),
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-            """)
-            
-            # Create index for similarity search
-            await conn.execute("""
-                CREATE INDEX IF NOT EXISTS documents_embedding_idx 
-                ON documents USING ivfflat (embedding vector_cosine_ops);
-            """)
-            
-            logger.info("Database schema initialized")
     
     async def disconnect(self):
         """Close database connection pool"""

@@ -5,7 +5,7 @@ from datetime import datetime
 
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
-    email: Optional[str] = Field(None, regex=r'^[^@]+@[^@]+\.[^@]+$')
+    email: Optional[str] = Field(None, pattern=r'^[^@]+@[^@]+\.[^@]+$')
 
 
 class UserResponse(BaseModel):
@@ -24,6 +24,7 @@ class DocumentCreate(BaseModel):
     file_name: Optional[str] = None
     file_type: Optional[str] = None
     file_size: Optional[int] = None
+    uploaded_by: Optional[int] = None
 
 
 class DocumentResponse(BaseModel):
