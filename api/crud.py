@@ -2,31 +2,88 @@ from typing import List, Optional
 import logging
 from datetime import datetime
 from db.connection import db
-from db.models import DocumentCreate, DocumentResponse, SimilaritySearchResult
+from db.models import (
+    UserCreate, UserResponse, DocumentCreate, DocumentResponse, 
+    EmbeddingCreate, EmbeddingResponse, SimilaritySearchResult
+)
 
 logger = logging.getLogger(__name__)
 
 
-class DocumentCRUD:
+class UserCRUD:
     @staticmethod
-    async def create_document(document: DocumentCreate, embedding: List[float]) -> DocumentResponse:
-        """Create a new document with embedding"""
+    async def create_user(user: UserCreate) -> UserResponse:
+        """Create a new user"""
         try:
             async with db.pool.acquire() as conn:
                 row = await conn.fetchrow(
                     """
-                    INSERT INTO documents (title, content, embedding)
-                    VALUES ($1, $2, $3)
-                    RETURNING id, title, content, created_at
+                    INSERT INTO users (username, email)
+                    VALUES ($1, $2)
+                    RETURNING id, username, email, created_at
                     """,
-                    document.title, document.content, embedding
+                    user.username, user.email
+                )
+                
+                return UserResponse(
+                    id=row['id'],
+                    username=row['username'],
+                    email=row['email'],
+                    created_at=row['created_at']
+                )
+        except Exception as e:
+            logger.error(f"Failed to create user: {e}")
+            raise
+    
+    @staticmethod
+    async def get_user(user_id: int) -> Optional[UserResponse]:
+        """Get user by ID"""
+        try:
+            async with db.pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT id, username, email, created_at FROM users WHERE id = $1",
+                    user_id
+                )
+                
+                if row:
+                    return UserResponse(
+                        id=row['id'],
+                        username=row['username'],
+                        email=row['email'],
+                        created_at=row['created_at']
+                    )
+                return None
+        except Exception as e:
+            logger.error(f"Failed to get user {user_id}: {e}")
+            raise
+
+
+class DocumentCRUD:
+    @staticmethod
+    async def create_document(document: DocumentCreate) -> DocumentResponse:
+        """Create a new document without embedding"""
+        try:
+            async with db.pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO documents (title, content, file_name, file_type, file_size, uploaded_by)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    RETURNING id, title, content, file_name, file_type, file_size, uploaded_by, created_at, updated_at
+                    """,
+                    document.title, document.content, document.file_name, 
+                    document.file_type, document.file_size, document.uploaded_by
                 )
                 
                 return DocumentResponse(
                     id=row['id'],
                     title=row['title'],
                     content=row['content'],
-                    created_at=row['created_at']
+                    file_name=row['file_name'],
+                    file_type=row['file_type'],
+                    file_size=row['file_size'],
+                    uploaded_by=row['uploaded_by'],
+                    created_at=row['created_at'],
+                    updated_at=row['updated_at']
                 )
         except Exception as e:
             logger.error(f"Failed to create document: {e}")
@@ -38,7 +95,11 @@ class DocumentCRUD:
         try:
             async with db.pool.acquire() as conn:
                 row = await conn.fetchrow(
-                    "SELECT id, title, content, created_at FROM documents WHERE id = $1",
+                    """
+                    SELECT id, title, content, file_name, file_type, file_size, 
+                           uploaded_by, created_at, updated_at 
+                    FROM documents WHERE id = $1
+                    """,
                     document_id
                 )
                 
@@ -47,7 +108,12 @@ class DocumentCRUD:
                         id=row['id'],
                         title=row['title'],
                         content=row['content'],
-                        created_at=row['created_at']
+                        file_name=row['file_name'],
+                        file_type=row['file_type'],
+                        file_size=row['file_size'],
+                        uploaded_by=row['uploaded_by'],
+                        created_at=row['created_at'],
+                        updated_at=row['updated_at']
                     )
                 return None
         except Exception as e:
@@ -61,7 +127,8 @@ class DocumentCRUD:
             async with db.pool.acquire() as conn:
                 rows = await conn.fetch(
                     """
-                    SELECT id, title, content, created_at 
+                    SELECT id, title, content, file_name, file_type, file_size,
+                           uploaded_by, created_at, updated_at
                     FROM documents 
                     ORDER BY created_at DESC 
                     LIMIT $1 OFFSET $2
@@ -74,7 +141,12 @@ class DocumentCRUD:
                         id=row['id'],
                         title=row['title'],
                         content=row['content'],
-                        created_at=row['created_at']
+                        file_name=row['file_name'],
+                        file_type=row['file_type'],
+                        file_size=row['file_size'],
+                        uploaded_by=row['uploaded_by'],
+                        created_at=row['created_at'],
+                        updated_at=row['updated_at']
                     )
                     for row in rows
                 ]
@@ -96,27 +168,131 @@ class DocumentCRUD:
         except Exception as e:
             logger.error(f"Failed to delete document {document_id}: {e}")
             raise
+
+
+class EmbeddingCRUD:
+    @staticmethod
+    async def create_embedding(embedding_data: EmbeddingCreate, embedding_vector: List[float]) -> EmbeddingResponse:
+        """Create a new embedding"""
+        try:
+            async with db.pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO embeddings (document_id, user_id, model_name, provider_name, embedding_vector)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING id, document_id, user_id, model_name, provider_name, is_active, created_at
+                    """,
+                    embedding_data.document_id, embedding_data.user_id, 
+                    embedding_data.model_name, embedding_data.provider_name, embedding_vector
+                )
+                
+                return EmbeddingResponse(
+                    id=row['id'],
+                    document_id=row['document_id'],
+                    user_id=row['user_id'],
+                    model_name=row['model_name'],
+                    provider_name=row['provider_name'],
+                    is_active=row['is_active'],
+                    created_at=row['created_at']
+                )
+        except Exception as e:
+            logger.error(f"Failed to create embedding: {e}")
+            raise
+    
+    @staticmethod
+    async def get_document_embeddings(document_id: int) -> List[EmbeddingResponse]:
+        """Get all embeddings for a document"""
+        try:
+            async with db.pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT id, document_id, user_id, model_name, provider_name, is_active, created_at
+                    FROM embeddings 
+                    WHERE document_id = $1
+                    ORDER BY created_at DESC
+                    """,
+                    document_id
+                )
+                
+                return [
+                    EmbeddingResponse(
+                        id=row['id'],
+                        document_id=row['document_id'],
+                        user_id=row['user_id'],
+                        model_name=row['model_name'],
+                        provider_name=row['provider_name'],
+                        is_active=row['is_active'],
+                        created_at=row['created_at']
+                    )
+                    for row in rows
+                ]
+        except Exception as e:
+            logger.error(f"Failed to get embeddings for document {document_id}: {e}")
+            raise
+    
+    @staticmethod
+    async def toggle_embedding_status(embedding_id: int, is_active: bool) -> bool:
+        """Attach/detach embedding by toggling is_active status"""
+        try:
+            async with db.pool.acquire() as conn:
+                result = await conn.execute(
+                    "UPDATE embeddings SET is_active = $1 WHERE id = $2",
+                    is_active, embedding_id
+                )
+                
+                return result == "UPDATE 1"
+        except Exception as e:
+            logger.error(f"Failed to toggle embedding {embedding_id}: {e}")
+            raise
     
     @staticmethod
     async def similarity_search(
         query_embedding: List[float], 
         limit: int = 5, 
-        threshold: float = 0.7
+        threshold: float = 0.7,
+        user_id: Optional[int] = None,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None
     ) -> List[SimilaritySearchResult]:
-        """Search for similar documents using vector similarity"""
+        """Perform similarity search with metadata filtering"""
         try:
             async with db.pool.acquire() as conn:
-                rows = await conn.fetch(
-                    """
-                    SELECT id, title, content, created_at,
-                           1 - (embedding <=> $1) as similarity
-                    FROM documents
-                    WHERE 1 - (embedding <=> $1) > $2
-                    ORDER BY embedding <=> $1
+                # Build dynamic WHERE clause based on filters
+                where_conditions = ["e.is_active = TRUE"]
+                params = [query_embedding, threshold, limit]
+                param_count = 3
+                
+                if user_id:
+                    param_count += 1
+                    where_conditions.append(f"e.user_id = ${param_count}")
+                    params.append(user_id)
+                
+                if model_name:
+                    param_count += 1
+                    where_conditions.append(f"e.model_name = ${param_count}")
+                    params.append(model_name)
+                
+                if provider_name:
+                    param_count += 1
+                    where_conditions.append(f"e.provider_name = ${param_count}")
+                    params.append(provider_name)
+                
+                where_clause = " AND ".join(where_conditions)
+                
+                query = f"""
+                    SELECT DISTINCT ON (d.id) 
+                           d.id, d.title, d.content, d.created_at,
+                           (1 - (e.embedding_vector <=> $1)) as similarity,
+                           e.user_id, e.model_name, e.provider_name
+                    FROM documents d
+                    JOIN embeddings e ON d.id = e.document_id
+                    WHERE {where_clause}
+                    AND (1 - (e.embedding_vector <=> $1)) >= $2
+                    ORDER BY d.id, similarity DESC
                     LIMIT $3
-                    """,
-                    query_embedding, threshold, limit
-                )
+                """
+                
+                rows = await conn.fetch(query, *params)
                 
                 return [
                     SimilaritySearchResult(
@@ -124,7 +300,12 @@ class DocumentCRUD:
                         title=row['title'],
                         content=row['content'],
                         similarity=float(row['similarity']),
-                        created_at=row['created_at']
+                        created_at=row['created_at'],
+                        embedding_info={
+                            "user_id": row['user_id'],
+                            "model_name": row['model_name'],
+                            "provider_name": row['provider_name']
+                        }
                     )
                     for row in rows
                 ]

@@ -100,3 +100,5 @@ logs/
 # Backup files
 *.bak
 *.backup
+.github/
+referensi/
