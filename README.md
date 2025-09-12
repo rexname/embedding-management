@@ -1,17 +1,17 @@
 # REST Embedding API
 
-**Document Embedding & Similarity Search API** - FastAPI service untuk document upload, embedding generation, dan semantic search menggunakan PostgreSQL dengan pgvector extension. Mendukung **multi-user system** dengan metadata tracking lengkap.
+**Document Embedding & Similarity Search API** - FastAPI service untuk document upload, embedding generation, dan semantic search menggunakan PostgreSQL dengan pgvector extension. Menggunakan **ModelLab AI** untuk generate embedding dengan pendekatan chat-to-embedding yang inovatif.
 
 ## ✨ Features
 
 - 🚀 **FastAPI** dengan automatic OpenAPI/Swagger documentation
 - 👥 **Multi-user system** - user management dengan tracking siapa upload apa
 - 📄 **Document management** - upload file (text/PDF/Word) atau JSON content
-- 🤖 **Automatic embedding generation** - otomatis generate vector saat upload
+- 🤖 **ModelLab AI Integration** - menggunakan chat model untuk generate embedding
 - 🔍 **Vector similarity search** dengan filtering berdasarkan user/model/provider
 - 🏗️ **Multiple embeddings per document** - satu dokumen bisa punya embedding dari berbagai user/model
 - 📊 **Rich metadata tracking** - track user_id, model_name, provider_name, timestamps
-- 🔌 **Multiple embedding providers** - OpenAI, Ollama, dengan fallback ke Mock
+- 🔌 **Chat-to-Embedding Innovation** - menggunakan model generative untuk create semantic vectors
 - 🐳 **Docker containerization** - setup dalam 1 command
 - ⚡ **Async/await architecture** - high performance dengan connection pooling
 - 🩺 **Health checks & monitoring** - basic dan detailed health endpoints
@@ -46,8 +46,7 @@ rest_embed/
 │   └── init.sql           # Database schema (users, documents, embeddings)
 ├── provider/               # Embedding providers
 │   ├── __init__.py        # Provider factory
-│   ├── openai_provider.py # OpenAI integration
-│   ├── ollama_provider.py # Ollama integration
+│   ├── modelslab_provider.py # ModelLab AI integration (chat-to-embedding)
 │   └── mock_provider.py   # Development/testing provider
 ├── utils/                  # Utility functions
 │   ├── health.py          # Health check utilities
@@ -90,11 +89,8 @@ cp .env.example .env
 ### 3. Jalankan dengan Docker Compose
 
 ```bash
-# Jalankan dengan OpenAI provider
+# Jalankan dengan ModelLab provider (default)
 docker-compose up --build
-
-# Atau jalankan dengan Ollama provider
-EMBEDDING_PROVIDER=ollama docker-compose --profile ollama up --build
 ```
 
 ### 4. Manual Installation (Tanpa Docker)

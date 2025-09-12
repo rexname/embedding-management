@@ -24,15 +24,11 @@ services:
     container_name: rest_embed_api
     ports:
       - "8000:8000"
+    env_file:
+      - .env
     environment:
+      # Override database settings for container networking
       - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=postgres
-      - DB_PASSWORD=password
-      - DB_NAME=embeddings_db
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-openai}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://localhost:11434}
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,17 +36,5 @@ services:
       - .:/app
     restart: unless-stopped
 
-  # Optional: Ollama service
-  ollama:
-    image: ollama/ollama
-    container_name: rest_embed_ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    profiles:
-      - ollama
-
 volumes:
   postgres_data:
-  ollama_data:
