@@ -253,9 +253,10 @@ async def upload_document(
         # Use filename as title if not provided
         document_title = title if title else file.filename or "Uploaded Document"
         
-        # Generate embedding
-        embedding = await embedding_provider.get_embedding(content)
-        
+        # Chunking content (500 char per chunk)
+        chunk_size = 500
+        chunks = [content[i:i+chunk_size] for i in range(0, len(content), chunk_size)]
+
         # Create document
         doc_create = DocumentCreate(
             title=document_title,
@@ -266,18 +267,21 @@ async def upload_document(
             uploaded_by=user_id
         )
         doc_result = await DocumentCRUD.create_document(doc_create)
-        
-        # Create embedding
-        embedding_create = EmbeddingCreate(
-            document_id=doc_result.id,
-            user_id=user_id,
-            model_name=embedding_provider.__class__.__name__.replace('Provider', '').lower(),
-            provider_name=embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower()
-        )
-        await EmbeddingCRUD.create_embedding(embedding_create, embedding)
-        
-        logger.info(f"Uploaded and processed file: {file.filename}, Document ID: {doc_result.id}")
-        
+
+        # Generate embedding per chunk and save
+        for idx, chunk in enumerate(chunks):
+            embedding = await embedding_provider.get_embedding(chunk)
+            embedding_create = EmbeddingCreate(
+                document_id=doc_result.id,
+                user_id=user_id,
+                model_name=embedding_provider.__class__.__name__.replace('Provider', '').lower(),
+                provider_name=embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower(),
+                chunk_index=idx
+            )
+            await EmbeddingCRUD.create_embedding(embedding_create, embedding)
+
+        logger.info(f"Uploaded and processed file: {file.filename}, Document ID: {doc_result.id}, Chunks: {len(chunks)}")
+
         return {
             "message": "File uploaded and processed successfully",
             "document_id": doc_result.id,
@@ -285,7 +289,8 @@ async def upload_document(
                 "filename": file.filename,
                 "content_type": file.content_type,
                 "size": file_size,
-                "title": document_title
+                "title": document_title,
+                "chunks": len(chunks)
             }
         }
         

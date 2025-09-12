@@ -178,23 +178,23 @@ class EmbeddingCRUD:
             async with db.pool.acquire() as conn:
                 # Convert embedding vector to string format for pgvector
                 vector_str = str(embedding_vector)
-                
                 row = await conn.fetchrow(
                     """
-                    INSERT INTO embeddings (document_id, user_id, model_name, provider_name, embedding_vector)
-                    VALUES ($1, $2, $3, $4, $5::vector)
-                    RETURNING id, document_id, user_id, model_name, provider_name, is_active, created_at
+                    INSERT INTO embeddings (document_id, user_id, model_name, provider_name, chunk_index, embedding_vector)
+                    VALUES ($1, $2, $3, $4, $5, $6::vector)
+                    RETURNING id, document_id, user_id, model_name, provider_name, chunk_index, is_active, created_at
                     """,
-                    embedding_data.document_id, embedding_data.user_id, 
-                    embedding_data.model_name, embedding_data.provider_name, vector_str
+                    embedding_data.document_id, embedding_data.user_id,
+                    embedding_data.model_name, embedding_data.provider_name,
+                    embedding_data.chunk_index, vector_str
                 )
-                
                 return EmbeddingResponse(
                     id=row['id'],
                     document_id=row['document_id'],
                     user_id=row['user_id'],
                     model_name=row['model_name'],
                     provider_name=row['provider_name'],
+                    chunk_index=row['chunk_index'],
                     is_active=row['is_active'],
                     created_at=row['created_at']
                 )

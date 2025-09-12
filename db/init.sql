@@ -32,10 +32,11 @@ CREATE TABLE IF NOT EXISTS embeddings (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     model_name VARCHAR(100) NOT NULL,
     provider_name VARCHAR(50) NOT NULL,
+    chunk_index INTEGER,
     embedding_vector vector(1536) NOT NULL,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(document_id, user_id, model_name, provider_name)
+    UNIQUE(document_id, user_id, model_name, provider_name, chunk_index)
 );
 
 -- Create indexes for similarity search on embeddings

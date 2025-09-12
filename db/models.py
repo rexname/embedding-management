@@ -47,6 +47,7 @@ class EmbeddingCreate(BaseModel):
     user_id: int
     model_name: str = Field(..., min_length=1)
     provider_name: str = Field(..., min_length=1)
+    chunk_index: Optional[int] = None
 
 
 class EmbeddingResponse(BaseModel):
@@ -55,6 +56,7 @@ class EmbeddingResponse(BaseModel):
     user_id: int
     model_name: str
     provider_name: str
+    chunk_index: Optional[int] = None
     is_active: bool
     created_at: datetime
 
