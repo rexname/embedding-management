@@ -232,10 +232,16 @@ async def upload_document(
         if file.content_type == 'text/plain':
             content = file_content.decode('utf-8')
         elif file.content_type == 'application/pdf':
-            # For PDF files, we need proper text extraction
-            # For now, we'll return a placeholder message and skip binary content
-            content = f"PDF file uploaded: {file.filename}. Content extraction not yet implemented for PDF files."
-            logger.warning(f"PDF content extraction not implemented for file: {file.filename}")
+            try:
+                import io
+                import pdfplumber
+                with pdfplumber.open(io.BytesIO(file_content)) as pdf:
+                    content = "\n".join(page.extract_text() or "" for page in pdf.pages)
+                if not content.strip():
+                    content = f"PDF file uploaded: {file.filename}. No extractable text found."
+            except Exception as e:
+                content = f"PDF file uploaded: {file.filename}. Failed to extract text: {e}"
+                logger.warning(f"PDF content extraction failed for file: {file.filename} - {e}")
         else:
             # For other document types, try to extract text with error handling
             try:
@@ -488,29 +494,45 @@ async def create_document_embedding(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/search/similarity/", 
-          response_model=SimilaritySearchResponse,
-          summary="Semantic similarity search",
-          description="Search for documents similar to a query text using vector similarity with configurable filters",
-          tags=["Search"])
-async def similarity_search(request: SearchSchema):
-    """Search for similar documents"""
+@app.get("/search/similarity/", 
+         response_model=SimilaritySearchResponse,
+         summary="Pencarian kemiripan dokumen",
+         description="Cari dokumen yang mirip dengan teks query menggunakan vektor embedding. Query dikirim lewat parameter 'query'. Bisa difilter dengan document_id jika ingin membatasi ke dokumen tertentu. Limit dan threshold tetap di query string.",
+         tags=["Search"])
+async def similarity_search(
+    query: str = Query(..., description="Teks query untuk pencarian kemiripan"),
+    limit: int = Query(5, ge=1, le=50, description="Jumlah hasil maksimal"),
+    threshold: float = Query(0.7, ge=0.0, le=1.0, description="Ambang batas skor kemiripan (0-1)"),
+    document_id: Optional[int] = Query(None, description="Filter hanya ke dokumen dengan ID tertentu")
+):
+    """
+    Pencarian dokumen berdasarkan kemiripan vektor embedding.
+    Query dikirim lewat parameter 'query'. Jika document_id diisi, hasil hanya dari dokumen tersebut.
+    """
     try:
         # Generate query embedding
-        query_embedding = await embedding_provider.get_embedding(request.query)
-        
-        # Perform similarity search
-        results = await DocumentCRUD.similarity_search(
-            query_embedding, 
-            limit=request.limit, 
-            threshold=request.threshold
-        )
-        
+        query_embedding = await embedding_provider.get_embedding(query)
+
+        # If document_id is provided, restrict search to that document only
+        from api import crud
+        if document_id is not None:
+            results = await crud.similarity_search(
+                query_embedding,
+                limit=limit,
+                threshold=threshold,
+                document_id=document_id
+            )
+        else:
+            results = await crud.similarity_search(
+                query_embedding,
+                limit=limit,
+                threshold=threshold
+            )
+
         return SimilaritySearchResponse(
             results=results,
             total=len(results)
         )
-        
     except Exception as e:
         logger.error(f"Failed to perform similarity search: {e}")
         raise HTTPException(status_code=500, detail=str(e))

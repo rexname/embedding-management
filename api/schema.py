@@ -59,6 +59,8 @@ class SearchSchema(BaseModel):
     user_id: Optional[int] = Field(None, description="Filter by user ID")
     model_name: Optional[str] = Field(None, description="Filter by model name")
     provider_name: Optional[str] = Field(None, description="Filter by provider name")
+    id: Optional[int] = Field(None, description="Filter by result ID")
+    document_id: Optional[int] = Field(None, description="Filter by document ID")
     
     class Config:
         json_schema_extra = {
@@ -67,7 +69,9 @@ class SearchSchema(BaseModel):
                 "limit": 5,
                 "threshold": 0.7,
                 "user_id": 1,
-                "model_name": "text-embedding-ada-002"
+                "model_name": "text-embedding-ada-002",
+                "id": 123,
+                "document_id": 456
             }
         }
 

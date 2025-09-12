@@ -68,110 +68,77 @@ class ModelLabProvider:
         Uses text analysis approach to generate consistent semantic representation.
         """
         try:
-            # Simplified approach: Ask for basic semantic analysis
-            system_prompt = """You are a semantic analysis AI. Analyze the text and provide 5 scores from -1 to 1:
-
-1. Sentiment: -1 (very negative) to 1 (very positive)
-2. Formality: -1 (very informal) to 1 (very formal) 
-3. Complexity: -1 (very simple) to 1 (very complex)
-4. Certainty: -1 (very uncertain) to 1 (very certain)
-5. Action-oriented: -1 (descriptive) to 1 (action-focused)
-
-Return exactly 5 numbers separated by commas. Example: 0.2, 0.8, -0.3, 0.5, -0.1"""
-
-            user_prompt = f"Analyze: {text[:500]}"  # Limit text length
-            
+            # Strict JSON output prompt
+            system_prompt = (
+                "Kamu mesin ekstraksi fitur. Kembalikan JSON valid sesuai schema:\n"
+                '{"sentiment": float, "formality": float, "complexity": float, "certainty": float, "action": float}\n'
+                "Nilai tiap fitur di range [-1, 1]. Jangan ada teks lain."
+            )
+            user_prompt = f'{{"text": {json.dumps(text[:1000])} }}'
             messages = [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": user_prompt},
             ]
-            
-            # Prepare payload based on API version
+            # Prepare payload
+            payload = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0,
+                "top_p": 0,
+                "max_tokens": 80,
+                "stop": ["\n\n", "```"],
+            }
             if self._use_key_in_payload:
-                # ModelLab v7 format
-                payload = {
-                    "key": self.api_key,
-                    "model_id": self.model,
-                    "messages": messages,
-                    "temperature": 0.1,
-                    "max_tokens": 50  # Just need 5 numbers
-                }
-            else:
-                # Standard OpenAI format
-                payload = {
-                    "model": self.model,
-                    "messages": messages,
-                    "temperature": 0.1,
-                    "max_tokens": 50
-                }
-            
-            logger.debug(f"Generating semantic analysis for: {text[:50]}...")
-            
+                payload["key"] = self.api_key
+                payload["model_id"] = self.model
+                del payload["model"]
+            logger.debug(f"Generating strict JSON semantic features for: {text[:50]}...")
             response = await self.client.post(
                 self.chat_endpoint,
                 json=payload
             )
             response.raise_for_status()
-            
             result = response.json()
-            
-            # ModelLab v7 has different response format
+            # Try to extract content
             content = None
-            
-            # Try different response formats
             if 'choices' in result and len(result['choices']) > 0:
-                # Standard OpenAI format
                 content = result['choices'][0]['message']['content'].strip()
             elif 'response' in result:
-                # ModelLab v7 format - direct response
                 content = result['response'].strip()
             elif 'message' in result:
-                # Alternative ModelLab format
                 content = result['message'].strip()
             elif isinstance(result, dict) and 'content' in result:
-                # Direct content format
                 content = result['content'].strip()
             else:
-                # Try to find any text content in response
                 logger.debug(f"Unknown response format: {list(result.keys())}")
                 if isinstance(result, str):
                     content = result.strip()
                 else:
                     logger.error(f"Cannot parse ModelLab response: {result}")
                     return self._generate_hash_embedding(text)
-            
             if content:
-                # Parse the 5 semantic features
                 try:
-                    # Clean and extract numbers
-                    content = content.replace('\n', ' ').replace('\r', ' ')
-                    
-                    # Find comma-separated numbers
-                    import re
-                    numbers = re.findall(r'-?\d+\.?\d*', content)
-                    
-                    if len(numbers) >= 5:
-                        # Convert to floats and normalize
-                        features = [max(-1.0, min(1.0, float(x))) for x in numbers[:5]]
-                        
-                        # Expand 5 features to 1536 dimensions using mathematical expansion
-                        embedding = self._expand_simple_features_to_embedding(features, text)
-                        
-                        logger.debug(f"Generated embedding from {len(features)} semantic features")
-                        return embedding
-                    else:
-                        logger.warning(f"Expected 5 features, got {len(numbers)}. Content: {content}")
+                    # Clean up any markdown
+                    content = content.replace('```json', '').replace('```', '').strip()
+                    # Parse JSON
+                    features_dict = json.loads(content)
+                    # Validate schema
+                    required_keys = ["sentiment", "formality", "complexity", "certainty", "action"]
+                    if not all(k in features_dict for k in required_keys):
+                        logger.warning(f"Missing keys in ModelLab response: {features_dict}")
                         return self._generate_hash_embedding(text)
-                        
+                    features = [max(-1.0, min(1.0, float(features_dict[k]))) for k in required_keys]
+                    embedding = self._expand_simple_features_to_embedding(features, text)
+                    logger.debug(f"Generated embedding from strict JSON features: {features}")
+                    return embedding
                 except Exception as e:
-                    logger.error(f"Failed to parse semantic features: {e}")
+                    logger.error(f"Failed to parse JSON semantic features: {e}")
                     logger.debug(f"Raw content: {content[:200]}...")
                     return self._generate_hash_embedding(text)
             else:
                 logger.error("No content found in ModelLab response")
                 logger.debug(f"Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
                 return self._generate_hash_embedding(text)
-                
         except Exception as e:
             logger.error(f"Failed to generate embedding with ModelLab: {e}")
             # Fallback to hash-based embedding

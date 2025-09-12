@@ -250,12 +250,13 @@ class EmbeddingCRUD:
     
     @staticmethod
     async def similarity_search(
-        query_embedding: List[float], 
-        limit: int = 5, 
-        threshold: float = 0.7,
-        user_id: Optional[int] = None,
-        model_name: Optional[str] = None,
-        provider_name: Optional[str] = None
+    query_embedding: List[float], 
+    limit: int = 5, 
+    threshold: float = 0.7,
+    user_id: Optional[int] = None,
+    model_name: Optional[str] = None,
+    provider_name: Optional[str] = None,
+    document_id: Optional[int] = None
     ) -> List[SimilaritySearchResult]:
         """Perform similarity search with metadata filtering"""
         try:
@@ -264,24 +265,29 @@ class EmbeddingCRUD:
                 where_conditions = ["e.is_active = TRUE"]
                 params = [query_embedding, threshold, limit]
                 param_count = 3
-                
+
                 if user_id:
                     param_count += 1
                     where_conditions.append(f"e.user_id = ${param_count}")
                     params.append(user_id)
-                
+
                 if model_name:
                     param_count += 1
                     where_conditions.append(f"e.model_name = ${param_count}")
                     params.append(model_name)
-                
+
                 if provider_name:
                     param_count += 1
                     where_conditions.append(f"e.provider_name = ${param_count}")
                     params.append(provider_name)
-                
+
+                if document_id:
+                    param_count += 1
+                    where_conditions.append(f"d.id = ${param_count}")
+                    params.append(document_id)
+
                 where_clause = " AND ".join(where_conditions)
-                
+
                 query = f"""
                     SELECT DISTINCT ON (d.id) 
                            d.id, d.title, d.content, d.created_at,
@@ -294,9 +300,9 @@ class EmbeddingCRUD:
                     ORDER BY d.id, similarity DESC
                     LIMIT $3
                 """
-                
+
                 rows = await conn.fetch(query, *params)
-                
+
                 return [
                     SimilaritySearchResult(
                         id=row['id'],
