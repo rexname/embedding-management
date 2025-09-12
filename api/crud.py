@@ -250,20 +250,22 @@ class EmbeddingCRUD:
     
     @staticmethod
     async def similarity_search(
-    query_embedding: List[float], 
-    limit: int = 5, 
-    threshold: float = 0.7,
-    user_id: Optional[int] = None,
-    model_name: Optional[str] = None,
-    provider_name: Optional[str] = None,
-    document_id: Optional[int] = None
+        query_embedding: List[float],
+        limit: int = 5,
+        threshold: float = 0.7,
+        user_id: Optional[int] = None,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        document_id: Optional[int] = None
     ) -> List[SimilaritySearchResult]:
         """Perform similarity search with metadata filtering"""
         try:
             async with db.pool.acquire() as conn:
+                # Convert embedding to string for pgvector
+                vector_str = str(query_embedding)
                 # Build dynamic WHERE clause based on filters
                 where_conditions = ["e.is_active = TRUE"]
-                params = [query_embedding, threshold, limit]
+                params = [vector_str, threshold, limit]
                 param_count = 3
 
                 if user_id:
@@ -289,7 +291,7 @@ class EmbeddingCRUD:
                 where_clause = " AND ".join(where_conditions)
 
                 query = f"""
-                    SELECT DISTINCT ON (d.id) 
+                    SELECT DISTINCT ON (d.id)
                            d.id, d.title, d.content, d.created_at,
                            (1 - (e.embedding_vector <=> $1)) as similarity,
                            e.user_id, e.model_name, e.provider_name

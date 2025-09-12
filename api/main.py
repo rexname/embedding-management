@@ -514,16 +514,16 @@ async def similarity_search(
         query_embedding = await embedding_provider.get_embedding(query)
 
         # If document_id is provided, restrict search to that document only
-        from api import crud
+        from api.crud import EmbeddingCRUD
         if document_id is not None:
-            results = await crud.similarity_search(
+            results = await EmbeddingCRUD.similarity_search(
                 query_embedding,
                 limit=limit,
                 threshold=threshold,
                 document_id=document_id
             )
         else:
-            results = await crud.similarity_search(
+            results = await EmbeddingCRUD.similarity_search(
                 query_embedding,
                 limit=limit,
                 threshold=threshold
@@ -531,7 +531,14 @@ async def similarity_search(
 
         return SimilaritySearchResponse(
             results=results,
-            total=len(results)
+            total=len(results),
+            search_metadata={
+                "limit": limit,
+                "threshold": threshold,
+                "document_id": document_id,
+                "provider": embedding_provider.__class__.__name__,
+                "result_count": len(results)
+            }
         )
     except Exception as e:
         logger.error(f"Failed to perform similarity search: {e}")
