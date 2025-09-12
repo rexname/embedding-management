@@ -291,15 +291,14 @@ class EmbeddingCRUD:
                 where_clause = " AND ".join(where_conditions)
 
                 query = f"""
-                    SELECT DISTINCT ON (d.id)
-                           d.id, d.title, d.content, d.created_at,
+                    SELECT 
+                           e.id, e.document_id, e.chunk_index, e.chunk_content, e.created_at,
                            (1 - (e.embedding_vector <=> $1)) as similarity,
                            e.user_id, e.model_name, e.provider_name
-                    FROM documents d
-                    JOIN embeddings e ON d.id = e.document_id
+                    FROM embeddings e
                     WHERE {where_clause}
                     AND (1 - (e.embedding_vector <=> $1)) >= $2
-                    ORDER BY d.id, similarity DESC
+                    ORDER BY similarity DESC
                     LIMIT $3
                 """
 
@@ -308,14 +307,16 @@ class EmbeddingCRUD:
                 return [
                     SimilaritySearchResult(
                         id=row['id'],
-                        title=row['title'],
-                        content=row['content'],
+                        title=f"Chunk {row['chunk_index']} (Doc {row['document_id']})",
+                        content=row['chunk_content'],
                         similarity=float(row['similarity']),
                         created_at=row['created_at'],
                         embedding_info={
                             "user_id": row['user_id'],
                             "model_name": row['model_name'],
-                            "provider_name": row['provider_name']
+                            "provider_name": row['provider_name'],
+                            "chunk_index": row['chunk_index'],
+                            "document_id": row['document_id']
                         }
                     )
                     for row in rows

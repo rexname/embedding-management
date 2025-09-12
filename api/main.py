@@ -268,15 +268,23 @@ async def upload_document(
         )
         doc_result = await DocumentCRUD.create_document(doc_create)
 
-        # Generate embedding per chunk and save
-        for idx, chunk in enumerate(chunks):
-            embedding = await embedding_provider.get_embedding(chunk)
+            # Generate embedding per chunk secara paralel
+        import asyncio
+        embedding_tasks = [
+            embedding_provider.get_embedding(chunk)
+            for chunk in chunks
+        ]
+        embeddings = await asyncio.gather(*embedding_tasks)
+
+        # Save embeddings to database
+        for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
             embedding_create = EmbeddingCreate(
                 document_id=doc_result.id,
                 user_id=user_id,
                 model_name=embedding_provider.__class__.__name__.replace('Provider', '').lower(),
                 provider_name=embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower(),
-                chunk_index=idx
+                chunk_index=idx,
+                chunk_content=chunk
             )
             await EmbeddingCRUD.create_embedding(embedding_create, embedding)
 

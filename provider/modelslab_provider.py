@@ -52,8 +52,8 @@ class ModelLabProvider:
             headers=headers,
             timeout=httpx.Timeout(60.0, connect=10.0),
             limits=httpx.Limits(
-                max_keepalive_connections=20, 
-                max_connections=100,
+                max_keepalive_connections=50, 
+                max_connections=200,
                 keepalive_expiry=30.0
             ),
             # Remove http2=True to avoid dependency issues
