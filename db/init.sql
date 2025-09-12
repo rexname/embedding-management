@@ -72,9 +72,4 @@ CREATE TRIGGER update_documents_updated_at
     FOR EACH ROW 
     EXECUTE FUNCTION update_updated_at_column();
 
--- Insert sample data (optional)
-INSERT INTO documents (title, content) VALUES 
-('Sample Document 1', 'This is a sample document about artificial intelligence and machine learning.'),
-('Sample Document 2', 'This document discusses natural language processing and text embeddings.'),
-('Sample Document 3', 'A guide to building REST APIs with FastAPI and PostgreSQL.')
-ON CONFLICT DO NOTHING;
+

@@ -236,8 +236,10 @@ async def upload_document(
                 import io
                 import pdfplumber
                 with pdfplumber.open(io.BytesIO(file_content)) as pdf:
-                    content = "\n".join(page.extract_text() or "" for page in pdf.pages)
-                if not content.strip():
+                    raw_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+                import re
+                content = re.sub(r'\s+', ' ', raw_text).strip()
+                if not content:
                     content = f"PDF file uploaded: {file.filename}. No extractable text found."
             except Exception as e:
                 content = f"PDF file uploaded: {file.filename}. Failed to extract text: {e}"
