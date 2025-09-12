@@ -130,6 +130,7 @@ class ModelLabProvider:
                     features = [max(-1.0, min(1.0, float(features_dict[k]))) for k in required_keys]
                     embedding = self._expand_simple_features_to_embedding(features, text)
                     logger.debug(f"Generated embedding from strict JSON features: {features}")
+                    logger.info(f"Embedding dimension (generate): {len(embedding)}")
                     return embedding
                 except Exception as e:
                     logger.error(f"Failed to parse JSON semantic features: {e}")

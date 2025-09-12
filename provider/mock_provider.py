@@ -26,5 +26,5 @@ class MockEmbeddingProvider:
         norm = sum(x**2 for x in embedding) ** 0.5
         if norm > 0:
             embedding = [x / norm for x in embedding]
-        
+        logger.info(f"Embedding dimension (generate): {len(embedding)}")
         return embedding
