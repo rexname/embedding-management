@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS embeddings (
     model_name VARCHAR(100) NOT NULL,
     provider_name VARCHAR(50) NOT NULL,
     chunk_index INTEGER,
+    chunk_content TEXT,
     embedding_vector vector(1536) NOT NULL,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
