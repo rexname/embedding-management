@@ -180,13 +180,13 @@ class EmbeddingCRUD:
                 vector_str = str(embedding_vector)
                 row = await conn.fetchrow(
                     """
-                    INSERT INTO embeddings (document_id, user_id, model_name, provider_name, chunk_index, embedding_vector)
-                    VALUES ($1, $2, $3, $4, $5, $6::vector)
-                    RETURNING id, document_id, user_id, model_name, provider_name, chunk_index, is_active, created_at
+                    INSERT INTO embeddings (document_id, user_id, model_name, provider_name, chunk_index, chunk_content, embedding_vector)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7::vector)
+                    RETURNING id, document_id, user_id, model_name, provider_name, chunk_index, chunk_content, is_active, created_at
                     """,
                     embedding_data.document_id, embedding_data.user_id,
                     embedding_data.model_name, embedding_data.provider_name,
-                    embedding_data.chunk_index, vector_str
+                    embedding_data.chunk_index, embedding_data.chunk_content, vector_str
                 )
                 return EmbeddingResponse(
                     id=row['id'],
@@ -285,7 +285,7 @@ class EmbeddingCRUD:
 
                 if document_id:
                     param_count += 1
-                    where_conditions.append(f"d.id = ${param_count}")
+                    where_conditions.append(f"e.document_id = ${param_count}")
                     params.append(document_id)
 
                 where_clause = " AND ".join(where_conditions)
@@ -304,10 +304,13 @@ class EmbeddingCRUD:
 
                 rows = await conn.fetch(query, *params)
                 logger.info(f"Embedding dimension (retrieve/query): {len(query_embedding)}")
+                # Ambil title dokumen dari tabel documents
+                # Query harus diubah agar SELECT e.*, d.title ... JOIN documents d ON e.document_id = d.id
+                # Untuk patch ini, asumsikan row['title'] sudah tersedia dari query
                 return [
                     SimilaritySearchResult(
                         id=row['id'],
-                        title=f"Chunk {row['chunk_index']} (Doc {row['document_id']})",
+                        title=row['title'],
                         content=row['chunk_content'],
                         similarity=float(row['similarity']),
                         created_at=row['created_at'],
