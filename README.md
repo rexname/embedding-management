@@ -177,34 +177,6 @@ GET /users/{user_id}
 
 ### 📄 Document Management
 
-#### Create Document (JSON)
-```http
-POST /documents/
-Content-Type: application/json
-
-{
-    "title": "AI Research Paper",
-    "content": "This paper discusses machine learning and artificial intelligence...",
-    "uploaded_by": 1
-}
-```
-
-**Response:**
-```json
-{
-    "id": 1,
-    "title": "AI Research Paper",
-    "content": "This paper discusses machine learning...",
-    "file_name": null,
-    "file_type": null,
-    "file_size": null,
-    "uploaded_by": 1,
-    "created_at": "2025-09-11T10:00:00",
-    "updated_at": "2025-09-11T10:00:00"
-}
-```
-
-> **Note:** Document akan otomatis generate embedding saat dibuat.
 
 #### Upload File
 ```http

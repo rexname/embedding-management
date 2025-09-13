@@ -166,40 +166,6 @@ async def detailed_health_check():
         }
 
 
-@app.post("/documents/", 
-          response_model=DocumentResponse,
-          summary="Create document with embedding",
-          description="Create a new document and automatically generate its embedding vector using the configured provider",
-          tags=["Documents"])
-async def create_document(document: DocumentSchema):
-    """Create a new document with embedding"""
-    try:
-        # Generate embedding
-        embedding = await embedding_provider.get_embedding(document.content)
-        
-        # Create document first
-        doc_create = DocumentCreate(
-            title=document.title, 
-            content=document.content,
-            uploaded_by=document.uploaded_by
-        )
-        doc_result = await DocumentCRUD.create_document(doc_create)
-        
-        # Create embedding for the document
-        embedding_create = EmbeddingCreate(
-            document_id=doc_result.id,
-            user_id=document.uploaded_by,
-            model_name=embedding_provider.__class__.__name__.replace('Provider', '').lower(),
-            provider_name=embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower()
-        )
-        await EmbeddingCRUD.create_embedding(embedding_create, embedding)
-        
-        logger.info(f"Created document with ID: {doc_result.id} and embedding")
-        return doc_result
-        
-    except Exception as e:
-        logger.error(f"Failed to create document: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/documents/upload/", 
