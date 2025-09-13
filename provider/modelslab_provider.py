@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 def _is_retryable_error(exception: BaseException) -> bool:
     """Return True if the error is a retryable HTTP error."""
-    if isinstance(exception, (httpx.TimeoutException, httpx.ConnectError)):
+    if isinstance(exception, (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError)):
         logger.warning(f"Network error occurred: {exception}. Retrying...")
         return True
     if isinstance(exception, httpx.HTTPStatusError):
@@ -79,101 +79,109 @@ class ModelLabProvider(EmbeddingProvider):
         logger.info(f"ModelLab provider initialized with model: {self.model}")
         logger.info(f"ModelLab endpoint: {self.chat_endpoint}")
     
+    async def get_embedding(self, text: str) -> List[float]:
+        """Get embedding vector for given text using ModelLab chat model
+        
+        This method wraps the internal retry-enabled logic with final
+        error handling to ensure a fallback is always provided.
+        """
+        try:
+            return await self._get_embedding_internal(text)
+        except Exception as e:
+            # This will catch exceptions after all retries have failed,
+            # or non-retryable exceptions on the first attempt.
+            if not isinstance(e, (httpx.HTTPStatusError, httpx.RequestError)):
+                logger.error(f"An unexpected application error occurred in ModelLab provider: {e}", exc_info=True)
+            
+            # The retryable errors are already logged by _is_retryable_error.
+            # Log a final "giving up" message for clarity.
+            logger.error(f"Giving up on ModelLab for this request after retries, due to: {e}")
+            
+            # Fallback to hash-based embedding
+            return self._generate_hash_embedding(text)
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_fixed(2),
         retry=retry_if_exception(_is_retryable_error)
     )
-    async def get_embedding(self, text: str) -> List[float]:
-        """Get embedding vector for given text using ModelLab chat model
+    async def _get_embedding_internal(self, text: str) -> List[float]:
+        """Get embedding vector for given text using ModelLab chat model (internal, with retry)
         
         Uses text analysis approach to generate consistent semantic representation.
+        Allows exceptions to bubble up to be handled by the tenacity decorator.
         """
-        try:
-            # Strict JSON output prompt
-            system_prompt = (
-                "Kamu mesin ekstraksi fitur. Kembalikan JSON valid sesuai schema:\n"
-                '{"sentiment": float, "formality": float, "complexity": float, "certainty": float, "action": float}\n'
-                "Nilai tiap fitur di range [-1, 1]. Jangan ada teks lain."
-            )
-            user_prompt = f'{{"text": {json.dumps(text[:1000])} }}'
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ]
-            # Prepare payload
-            payload = {
-                "model": self.model,
-                "messages": messages,
-                "temperature": 0,
-                "top_p": 0,
-                "max_tokens": 80,
-                "stop": ["\n\n", "```"],
-            }
-            if self._use_key_in_payload:
-                payload["key"] = self.api_key
-                payload["model_id"] = self.model
-                del payload["model"]
-            logger.debug(f"Generating strict JSON semantic features for: {text[:50]}...")
-            response = await self.client.post(
-                self.chat_endpoint,
-                json=payload
-            )
-            response.raise_for_status()
-            result = response.json()
-            # Try to extract content
-            content = None
-            if 'choices' in result and len(result['choices']) > 0:
-                content = result['choices'][0]['message']['content'].strip()
-            elif 'response' in result:
-                content = result['response'].strip()
-            elif 'message' in result:
-                content = result['message'].strip()
-            elif isinstance(result, dict) and 'content' in result:
-                content = result['content'].strip()
+        # Strict JSON output prompt
+        system_prompt = (
+            "Kamu mesin ekstraksi fitur. Kembalikan JSON valid sesuai schema:\n"
+            '{\"sentiment\": float, \"formality\": float, \"complexity\": float, \"certainty\": float, \"action\": float}\n'
+            "Nilai tiap fitur di range [-1, 1]. Jangan ada teks lain."
+        )
+        user_prompt = f'{{\"text\": {json.dumps(text[:1000])} }}'
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        # Prepare payload
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0,
+            "top_p": 0,
+            "max_tokens": 80,
+            "stop": ["\n\n", "```"],
+        }
+        if self._use_key_in_payload:
+            payload["key"] = self.api_key
+            payload["model_id"] = self.model
+            del payload["model"]
+        logger.debug(f"Generating strict JSON semantic features for: {text[:50]}...")
+        response = await self.client.post(
+            self.chat_endpoint,
+            json=payload
+        )
+        response.raise_for_status()
+        result = response.json()
+        # Try to extract content
+        content = None
+        if 'choices' in result and len(result['choices']) > 0:
+            content = result['choices'][0]['message']['content'].strip()
+        elif 'response' in result:
+            content = result['response'].strip()
+        elif 'message' in result:
+            content = result['message'].strip()
+        elif isinstance(result, dict) and 'content' in result:
+            content = result['content'].strip()
+        else:
+            logger.debug(f"Unknown response format: {list(result.keys())}")
+            if isinstance(result, str):
+                content = result.strip()
             else:
-                logger.debug(f"Unknown response format: {list(result.keys())}")
-                if isinstance(result, str):
-                    content = result.strip()
-                else:
-                    logger.error(f"Cannot parse ModelLab response: {result}")
-                    return self._generate_hash_embedding(text)
-            if content:
-                try:
-                    # Clean up any markdown
-                    content = content.replace('```json', '').replace('```', '').strip()
-                    # Parse JSON
-                    features_dict = json.loads(content)
-                    # Validate schema
-                    required_keys = ["sentiment", "formality", "complexity", "certainty", "action"]
-                    if not all(k in features_dict for k in required_keys):
-                        logger.warning(f"Missing keys in ModelLab response: {features_dict}")
-                        return self._generate_hash_embedding(text)
-                    features = [max(-1.0, min(1.0, float(features_dict[k]))) for k in required_keys]
-                    embedding = self._expand_simple_features_to_embedding(features, text)
-                    logger.debug(f"Generated embedding from strict JSON features: {features}")
-                    logger.info(f"Embedding dimension (generate): {len(embedding)}")
-                    return embedding
-                except Exception as e:
-                    logger.error(f"Failed to parse JSON semantic features: {e}")
-                    logger.debug(f"Raw content: {content[:200]}...")
-                    return self._generate_hash_embedding(text)
-            else:
-                logger.error("No content found in ModelLab response")
-                logger.debug(f"Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
-                return self._generate_hash_embedding(text)
-        except httpx.HTTPStatusError as e:
-            # This will now only catch non-retryable status errors (like 4xx)
-            # because retryable ones (5xx) are handled by the decorator.
-            logger.error(
-                f"HTTP client error for ModelLab: {e.response.status_code} "
-                f"Response: {e.response.text}"
-            )
-            return self._generate_hash_embedding(text)
-        except Exception as e:
-            logger.error(f"An unexpected error occurred while generating embedding with ModelLab: {e}")
-            # Fallback to hash-based embedding
-            return self._generate_hash_embedding(text)
+                # This is a non-retryable parsing error, raise it to be caught by the outer handler
+                raise ValueError(f"Cannot parse ModelLab response: {result}")
+        if content:
+            try:
+                # Clean up any markdown
+                content = content.replace('```json', '').replace('```', '').strip()
+                # Parse JSON
+                features_dict = json.loads(content)
+                # Validate schema
+                required_keys = ["sentiment", "formality", "complexity", "certainty", "action"]
+                if not all(k in features_dict for k in required_keys):
+                    raise ValueError(f"Missing keys in ModelLab response: {features_dict}")
+                features = [max(-1.0, min(1.0, float(features_dict[k]))) for k in required_keys]
+                embedding = self._expand_simple_features_to_embedding(features, text)
+                logger.debug(f"Generated embedding from strict JSON features: {features}")
+                logger.info(f"Embedding dimension (generate): {len(embedding)}")
+                return embedding
+            except Exception as e:
+                logger.error(f"Failed to parse JSON semantic features: {e}")
+                logger.debug(f"Raw content: {content[:200]}...")
+                # Re-raise the parsing error so it's not retried but handled by the outer function
+                raise e
+        else:
+            # This is also a non-retryable error
+            raise ValueError(f"No content found in ModelLab response. Keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
     
     def _expand_simple_features_to_embedding(self, features: List[float], text: str) -> List[float]:
         """Expand 5 semantic features to 1536-dimensional embedding using mathematical functions"""
