@@ -8,13 +8,30 @@ import hashlib
 import struct
 from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
+from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_exception
+from provider.base import EmbeddingProvider
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 
-class ModelLabProvider:
+def _is_retryable_error(exception: BaseException) -> bool:
+    """Return True if the error is a retryable HTTP error."""
+    if isinstance(exception, (httpx.TimeoutException, httpx.ConnectError)):
+        logger.warning(f"Network error occurred: {exception}. Retrying...")
+        return True
+    if isinstance(exception, httpx.HTTPStatusError):
+        # Retry on 5xx server errors, but not on 4xx client errors
+        if exception.response.status_code >= 500:
+            logger.warning(
+                f"Server error ({exception.response.status_code}) occurred: {exception.response.text}. Retrying..."
+            )
+            return True
+    return False # Do not retry for other errors (like 4xx)
+
+
+class ModelLabProvider(EmbeddingProvider):
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None):
         self.api_key = api_key or os.getenv("MODELSLAB_API_KEY")
         self.model = os.getenv("MODELSLAB_MODEL", "gpt-5-mini")
@@ -62,6 +79,11 @@ class ModelLabProvider:
         logger.info(f"ModelLab provider initialized with model: {self.model}")
         logger.info(f"ModelLab endpoint: {self.chat_endpoint}")
     
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_fixed(2),
+        retry=retry_if_exception(_is_retryable_error)
+    )
     async def get_embedding(self, text: str) -> List[float]:
         """Get embedding vector for given text using ModelLab chat model
         
@@ -140,8 +162,16 @@ class ModelLabProvider:
                 logger.error("No content found in ModelLab response")
                 logger.debug(f"Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
                 return self._generate_hash_embedding(text)
+        except httpx.HTTPStatusError as e:
+            # This will now only catch non-retryable status errors (like 4xx)
+            # because retryable ones (5xx) are handled by the decorator.
+            logger.error(
+                f"HTTP client error for ModelLab: {e.response.status_code} "
+                f"Response: {e.response.text}"
+            )
+            return self._generate_hash_embedding(text)
         except Exception as e:
-            logger.error(f"Failed to generate embedding with ModelLab: {e}")
+            logger.error(f"An unexpected error occurred while generating embedding with ModelLab: {e}")
             # Fallback to hash-based embedding
             return self._generate_hash_embedding(text)
     
