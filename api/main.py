@@ -317,12 +317,18 @@ async def upload_document(
 async def get_document(document_id: int):
     """Get document by ID"""
     try:
+        
+        # Ambil user_id dari query parameter (atau bisa dari auth/session jika sudah ada)
+        import inspect
+        frame = inspect.currentframe()
+        args, _, _, values = inspect.getargvalues(frame)
+        user_id = values.get('user_id', None)
         document = await DocumentCRUD.get_document(document_id)
         if not document:
             raise HTTPException(status_code=404, detail="Document not found")
-        
+        if user_id is not None and document.uploaded_by != user_id:
+            raise HTTPException(status_code=403, detail="Forbidden: You do not have access to this document")
         return document
-        
     except HTTPException:
         raise
     except Exception as e:
@@ -518,7 +524,8 @@ async def similarity_search(
     query: str = Query(..., description="Teks query untuk pencarian kemiripan"),
     limit: int = Query(5, ge=1, le=50, description="Jumlah hasil maksimal"),
     threshold: float = Query(0.7, ge=0.0, le=1.0, description="Ambang batas skor kemiripan (0-1)"),
-    document_id: Optional[int] = Query(None, description="Filter hanya ke dokumen dengan ID tertentu")
+    document_id: Optional[int] = Query(None, description="Filter hanya ke dokumen dengan ID tertentu"),
+    user_id: Optional[int] = Query(None, description="Filter hanya dokumen milik user tertentu")
 ):
     """
     Pencarian dokumen berdasarkan kemiripan vektor embedding.
@@ -530,19 +537,13 @@ async def similarity_search(
 
         # If document_id is provided, restrict search to that document only
         from api.crud import EmbeddingCRUD
-        if document_id is not None:
-            results = await EmbeddingCRUD.similarity_search(
-                query_embedding,
-                limit=limit,
-                threshold=threshold,
-                document_id=document_id
-            )
-        else:
-            results = await EmbeddingCRUD.similarity_search(
-                query_embedding,
-                limit=limit,
-                threshold=threshold
-            )
+        results = await EmbeddingCRUD.similarity_search(
+            query_embedding,
+            limit=limit,
+            threshold=threshold,
+            document_id=document_id,
+            user_id=user_id
+        )
 
         return SimilaritySearchResponse(
             results=results,
