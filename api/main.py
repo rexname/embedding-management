@@ -651,6 +651,134 @@ async def create_document_embedding(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.delete("/embeddings/{embedding_id}",
+            summary="Delete specific embedding",
+            description="Delete a specific embedding by its ID",
+            tags=["Embeddings"])
+async def delete_embedding(embedding_id: int):
+    """Delete a specific embedding"""
+    try:
+        # Check if embedding exists
+        embedding = await EmbeddingCRUD.get_embedding(embedding_id)
+        if not embedding:
+            raise HTTPException(status_code=404, detail="Embedding not found")
+        
+        # Delete embedding
+        success = await EmbeddingCRUD.delete_embedding(embedding_id)
+        if not success:
+            raise HTTPException(status_code=500, detail="Failed to delete embedding")
+        
+        logger.info(f"Deleted embedding {embedding_id}")
+        return {
+            "message": "Embedding deleted successfully",
+            "embedding_id": embedding_id,
+            "document_id": embedding.document_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete embedding {embedding_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/documents/{document_id}/embeddings",
+            summary="Delete document embeddings",
+            description="""
+            Delete embeddings for a specific document with optional filtering.
+            
+            Query Parameters:
+            • user_id: Delete only embeddings created by specific user
+            • model_name: Delete only embeddings from specific model
+            • provider_name: Delete only embeddings from specific provider
+            
+            Without filters, deletes ALL embeddings for the document.
+            """,
+            tags=["Embeddings"])
+async def delete_document_embeddings(
+    document_id: int,
+    user_id: Optional[int] = Query(None, description="Filter by user ID"),
+    model_name: Optional[str] = Query(None, description="Filter by model name"), 
+    provider_name: Optional[str] = Query(None, description="Filter by provider name")
+):
+    """Delete embeddings for a document with optional filtering"""
+    try:
+        # Check if document exists
+        document = await DocumentCRUD.get_document(document_id)
+        if not document:
+            raise HTTPException(status_code=404, detail="Document not found")
+        
+        # Delete embeddings with filters
+        deleted_count = await EmbeddingCRUD.delete_document_embeddings(
+            document_id=document_id,
+            user_id=user_id,
+            model_name=model_name,
+            provider_name=provider_name
+        )
+        
+        if deleted_count == 0:
+            return {
+                "message": "No embeddings found matching the criteria",
+                "document_id": document_id,
+                "deleted_count": 0
+            }
+        
+        logger.info(f"Deleted {deleted_count} embeddings for document {document_id}")
+        return {
+            "message": f"Successfully deleted {deleted_count} embeddings",
+            "document_id": document_id,
+            "deleted_count": deleted_count,
+            "filters": {
+                "user_id": user_id,
+                "model_name": model_name,
+                "provider_name": provider_name
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete embeddings for document {document_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/embeddings/{embedding_id}/toggle",
+         summary="Toggle embedding status",
+         description="Activate or deactivate an embedding (affects search results)",
+         tags=["Embeddings"])
+async def toggle_embedding_status(
+    embedding_id: int,
+    is_active: bool = Query(..., description="Set embedding active status")
+):
+    """Toggle embedding active status"""
+    try:
+        # Check if embedding exists
+        embedding = await EmbeddingCRUD.get_embedding(embedding_id)
+        if not embedding:
+            raise HTTPException(status_code=404, detail="Embedding not found")
+        
+        # Toggle status
+        success = await EmbeddingCRUD.toggle_embedding_status(embedding_id, is_active)
+        if not success:
+            raise HTTPException(status_code=500, detail="Failed to update embedding status")
+        
+        status_text = "activated" if is_active else "deactivated"
+        logger.info(f"Embedding {embedding_id} {status_text}")
+        
+        return {
+            "message": f"Embedding {status_text} successfully",
+            "embedding_id": embedding_id,
+            "is_active": is_active,
+            "document_id": embedding.document_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to toggle embedding {embedding_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/search/similarity",
           response_model=SimilaritySearchResponse,
           summary="Similarity search with JSON",

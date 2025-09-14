@@ -320,6 +320,91 @@ class EmbeddingCRUD:
             raise
     
     @staticmethod
+    async def delete_embedding(embedding_id: int) -> bool:
+        """Delete an embedding by ID"""
+        try:
+            async with db.pool.acquire() as conn:
+                result = await conn.execute(
+                    "DELETE FROM embeddings WHERE id = $1",
+                    embedding_id
+                )
+                
+                return result == "DELETE 1"
+        except Exception as e:
+            logger.error(f"Failed to delete embedding {embedding_id}: {e}")
+            raise
+    
+    @staticmethod
+    async def delete_document_embeddings(document_id: int, user_id: Optional[int] = None, model_name: Optional[str] = None, provider_name: Optional[str] = None) -> int:
+        """Delete embeddings for a document with optional filtering"""
+        try:
+            async with db.pool.acquire() as conn:
+                # Build dynamic WHERE clause
+                where_conditions = ["document_id = $1"]
+                params = [document_id]
+                param_count = 1
+
+                if user_id:
+                    param_count += 1
+                    where_conditions.append(f"user_id = ${param_count}")
+                    params.append(user_id)
+                
+                if model_name:
+                    param_count += 1
+                    where_conditions.append(f"model_name = ${param_count}")
+                    params.append(model_name)
+                
+                if provider_name:
+                    param_count += 1
+                    where_conditions.append(f"provider_name = ${param_count}")
+                    params.append(provider_name)
+
+                where_clause = " AND ".join(where_conditions)
+                
+                # Count embeddings before delete
+                count_query = f"SELECT COUNT(*) FROM embeddings WHERE {where_clause}"
+                count_result = await conn.fetchval(count_query, *params)
+                
+                # Delete embeddings
+                delete_query = f"DELETE FROM embeddings WHERE {where_clause}"
+                await conn.execute(delete_query, *params)
+                
+                return count_result
+        except Exception as e:
+            logger.error(f"Failed to delete embeddings for document {document_id}: {e}")
+            raise
+    
+    @staticmethod
+    async def get_embedding(embedding_id: int) -> Optional[EmbeddingResponse]:
+        """Get embedding by ID"""
+        try:
+            async with db.pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    SELECT id, document_id, user_id, model_name, provider_name, chunk_index, is_active, created_at
+                    FROM embeddings 
+                    WHERE id = $1
+                    """,
+                    embedding_id
+                )
+                
+                if row:
+                    return EmbeddingResponse(
+                        id=row['id'],
+                        document_id=row['document_id'],
+                        user_id=row['user_id'],
+                        model_name=row['model_name'],
+                        provider_name=row['provider_name'],
+                        chunk_index=row['chunk_index'],
+                        is_active=row['is_active'],
+                        created_at=row['created_at']
+                    )
+                return None
+        except Exception as e:
+            logger.error(f"Failed to get embedding {embedding_id}: {e}")
+            raise
+    
+    @staticmethod
     async def similarity_search(
         query_embedding: List[float],
         limit: int = 5,
