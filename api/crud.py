@@ -57,6 +57,77 @@ class UserCRUD:
             logger.error(f"Failed to get user {user_id}: {e}")
             raise
 
+    @staticmethod
+    async def get_all_users(limit: int = 100, offset: int = 0) -> List[UserResponse]:
+        """Get all users with pagination"""
+        try:
+            async with db.pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT id, username, email, created_at 
+                    FROM users 
+                    ORDER BY created_at DESC
+                    LIMIT $1 OFFSET $2
+                    """,
+                    limit, offset
+                )
+                
+                return [
+                    UserResponse(
+                        id=row['id'],
+                        username=row['username'],
+                        email=row['email'],
+                        created_at=row['created_at']
+                    )
+                    for row in rows
+                ]
+        except Exception as e:
+            logger.error(f"Failed to get all users: {e}")
+            raise
+
+    @staticmethod
+    async def update_user(user_id: int, user_update: UserCreate) -> Optional[UserResponse]:
+        """Update user information"""
+        try:
+            async with db.pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    UPDATE users 
+                    SET username = $2, email = $3, updated_at = NOW()
+                    WHERE id = $1
+                    RETURNING id, username, email, created_at
+                    """,
+                    user_id, user_update.username, user_update.email
+                )
+                
+                if row:
+                    return UserResponse(
+                        id=row['id'],
+                        username=row['username'],
+                        email=row['email'],
+                        created_at=row['created_at']
+                    )
+                return None
+        except Exception as e:
+            logger.error(f"Failed to update user {user_id}: {e}")
+            raise
+
+    @staticmethod
+    async def delete_user(user_id: int) -> bool:
+        """Delete user by ID"""
+        try:
+            async with db.pool.acquire() as conn:
+                result = await conn.execute(
+                    "DELETE FROM users WHERE id = $1",
+                    user_id
+                )
+                
+                # Check if any row was deleted
+                return result.split()[-1] == "1"
+        except Exception as e:
+            logger.error(f"Failed to delete user {user_id}: {e}")
+            raise
+
 
 class DocumentCRUD:
     @staticmethod

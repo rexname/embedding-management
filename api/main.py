@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends, Query, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from contextlib import asynccontextmanager
 import os
 import logging
@@ -9,14 +10,18 @@ from typing import List, Optional
 
 from db.connection import db
 from db.models import (
+    UserCreate,
+    UserResponse,
     DocumentCreate, 
     DocumentResponse, 
     SimilaritySearchRequest, 
     SimilaritySearchResponse,
-    EmbeddingCreate
+    EmbeddingCreate,
+    EmbeddingCreateRequest
 )
 from api.schema import DocumentSchema, SearchSchema, HealthResponse, ErrorResponse
-from api.crud import DocumentCRUD, EmbeddingCRUD
+from api.crud import DocumentCRUD, EmbeddingCRUD, UserCRUD
+from api.middleware import APIKeyMiddleware
 from provider import get_embedding_provider
 from utils.logging import setup_logging, get_logger
 from config import settings
@@ -27,6 +32,9 @@ logger = get_logger(__name__)
 
 # Initialize embedding provider
 embedding_provider = None
+
+# Define API Key security scheme
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 @asynccontextmanager
@@ -56,32 +64,30 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="REST Embedding API",
     description="""
-    ## Document Embedding & Similarity Search API
+    Document Embedding & Similarity Search API
     
-    FastAPI service untuk document upload, embedding generation, dan semantic search 
+    FastAPI service untuk document management, embedding generation, dan semantic search 
     menggunakan PostgreSQL dengan pgvector extension.
     
-    ### Key Features:
-    - 📄 **Document Management**: Upload files atau create documents via JSON
-    - 👥 **User Management**: Multi-user system dengan tracking
-    - 🤖 **Automatic Embeddings**: Auto-generate vectors saat upload dokumen  
-    - 🔍 **Similarity Search**: Semantic search dengan filtering capabilities
-    - 📊 **Rich Metadata**: Track user, model, provider untuk setiap embedding
-    - 🔌 **Multiple Providers**: OpenAI, Ollama, Mock providers
+    Key Features:
+    • Document Management: Create documents via JSON
+    • User Management: Multi-user system dengan tracking
+    • Automatic Embeddings: Auto-generate vectors untuk dokumen
+    • Similarity Search: Semantic search dengan filtering capabilities
+    • Rich Metadata: Track user, model, provider untuk setiap embedding
+    • Multiple Providers: OpenAI, Ollama, Mock providers
     
-    ### Supported File Types:
-    - Text files (.txt)
-    - PDF documents (.pdf)
-    - Word documents (.doc, .docx)
+    Quick Start:
+    1. Create user dengan POST /users
+    2. Create document dengan POST /documents  
+    3. Search dengan POST /search/similarity
     
-    ### Quick Start:
-    1. Create user dengan `POST /users/`
-    2. Upload document dengan `POST /documents/upload/`
-    3. Search dengan `POST /search/similarity/`
+    Authentication: All endpoints require X-API-Key header. Click the Authorize button above.
     """,
     version="1.0.0",
     lifespan=lifespan,
-    tags_metadata=[
+    # Security scheme untuk X-API-Key
+    openapi_tags=[
         {
             "name": "Health",
             "description": "Service health monitoring and status checks"
@@ -92,11 +98,7 @@ app = FastAPI(
         },
         {
             "name": "Documents",
-            "description": "Document management - upload files, create documents, manage content"
-        },
-        {
-            "name": "File Upload",
-            "description": "File upload endpoints supporting various document formats"
+            "description": "Document management - create documents, manage content"
         },
         {
             "name": "Embeddings",
@@ -106,7 +108,20 @@ app = FastAPI(
             "name": "Search",
             "description": "Semantic similarity search with filtering capabilities"
         }
-    ]
+    ],
+    # Add security scheme
+    openapi_components={
+        "securitySchemes": {
+            "X-API-Key": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-API-Key",
+                "description": "API Key for authentication. Use your secret API key in the X-API-Key header."
+            }
+        }
+    },
+    # Apply security globally
+    openapi_security=[{"X-API-Key": []}]
 )
 
 # Add CORS middleware
@@ -117,6 +132,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Add API Key middleware
+app.add_middleware(APIKeyMiddleware)
 
 
 @app.exception_handler(Exception)
@@ -168,15 +186,26 @@ async def detailed_health_check():
 
 
 
-@app.post("/documents/upload/", 
+@app.post("/documents/upload", 
           response_model=dict,
           summary="Upload file and create embedding",
-          description="Upload a file (text, PDF, Word), extract content, and automatically generate embedding vector",
-          tags=["Documents", "File Upload"])
+          description="""
+          Upload a file (text, PDF, Word), extract content, and automatically generate embedding vector.
+          
+          Content-Type: multipart/form-data
+          
+          Form Fields:
+          • file: File to upload (required)
+          • user_id: ID of the user uploading (required)  
+          • title: Optional title for the document
+          
+          Supported file types: .txt, .pdf, .doc, .docx
+          """,
+          tags=["Documents"])
 async def upload_document(
-    file: UploadFile = File(...),
-    title: Optional[str] = Form(None),
-    user_id: int = Form(...),
+    file: UploadFile = File(..., description="File to upload (text, PDF, Word)"),
+    title: Optional[str] = Form(None, description="Optional title for the document"),
+    user_id: int = Form(..., description="ID of the user uploading the document"),
 ):
     """Upload a document file and create embedding"""
     try:
@@ -302,7 +331,60 @@ async def get_document(document_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/documents/", 
+@app.post("/documents",
+          response_model=dict,
+          summary="Create document from JSON",
+          description="Create a new document with content provided as JSON",
+          tags=["Documents"])
+async def create_document(document_data: DocumentCreate):
+    """Create a new document from JSON data"""
+    try:
+        # Create document
+        doc_result = await DocumentCRUD.create_document(document_data)
+        
+        # Generate embedding if we have content
+        if document_data.content and embedding_provider:
+            # Chunking content (500 char per chunk)
+            chunk_size = 500
+            chunks = [document_data.content[i:i+chunk_size] for i in range(0, len(document_data.content), chunk_size)]
+
+            # Generate embedding per chunk secara paralel
+            import asyncio
+            embedding_tasks = [
+                embedding_provider.get_embedding(chunk)
+                for chunk in chunks
+            ]
+            embeddings = await asyncio.gather(*embedding_tasks)
+
+            # Save embeddings to database
+            for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
+                embedding_create = EmbeddingCreate(
+                    document_id=doc_result.id,
+                    user_id=document_data.uploaded_by or 0,
+                    model_name=embedding_provider.__class__.__name__.replace('Provider', '').lower(),
+                    provider_name=embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower(),
+                    chunk_index=idx,
+                    chunk_content=chunk
+                )
+                await EmbeddingCRUD.create_embedding(embedding_create, embedding)
+        
+        logger.info(f"Created document with ID: {doc_result.id}")
+        return {
+            "message": "Document created successfully",
+            "document": {
+                "id": doc_result.id,
+                "title": doc_result.title,
+                "content": doc_result.content,
+                "created_at": doc_result.created_at
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to create document: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/documents", 
          response_model=List[DocumentResponse],
          summary="List documents with pagination",
          description="Get a paginated list of all documents in the system",
@@ -342,19 +424,33 @@ async def delete_document(document_id: int):
 
 
 # User Management Endpoints
-@app.post("/users/", 
+@app.post("/users", 
           response_model=dict,
           summary="Create new user",
           description="Create a new user account for document management",
-          tags=["Users"])
-async def create_user(username: str = Form(...), email: Optional[str] = Form(None)):
+          tags=["Users"],
+          responses={
+              200: {
+                  "description": "User created successfully",
+                  "content": {
+                      "application/json": {
+                          "example": {
+                              "message": "User created successfully",
+                              "user": {
+                                  "id": 1,
+                                  "username": "john_doe",
+                                  "email": "john@example.com",
+                                  "created_at": "2025-09-14T10:00:00Z"
+                              }
+                          }
+                      }
+                  }
+              }
+          })
+async def create_user(user_data: UserCreate):
     """Create a new user"""
     try:
-        from db.models import UserCreate, UserResponse
-        from api.crud import UserCRUD
-        
-        user_create = UserCreate(username=username, email=email)
-        user_result = await UserCRUD.create_user(user_create)
+        user_result = await UserCRUD.create_user(user_data)
         
         logger.info(f"Created user with ID: {user_result.id}")
         return {
@@ -399,8 +495,84 @@ async def get_user(user_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/users",
+         response_model=List[dict],
+         summary="Get all users",
+         description="Retrieve all users with pagination",
+         tags=["Users"])
+async def get_all_users(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0)
+):
+    """Get all users with pagination"""
+    try:
+        users = await UserCRUD.get_all_users(limit=limit, offset=offset)
+        return [
+            {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "created_at": user.created_at
+            }
+            for user in users
+        ]
+    except Exception as e:
+        logger.error(f"Failed to get all users: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/users/{user_id}",
+         response_model=dict,
+         summary="Update user",
+         description="Update user information by ID",
+         tags=["Users"])
+async def update_user(user_id: int, user_data: UserCreate):
+    """Update user information"""
+    try:
+        updated_user = await UserCRUD.update_user(user_id, user_data)
+        if not updated_user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        logger.info(f"Updated user with ID: {user_id}")
+        return {
+            "message": "User updated successfully",
+            "user": {
+                "id": updated_user.id,
+                "username": updated_user.username,
+                "email": updated_user.email,
+                "created_at": updated_user.created_at
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update user {user_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/users/{user_id}",
+            response_model=dict,
+            summary="Delete user",
+            description="Delete user by ID",
+            tags=["Users"])
+async def delete_user(user_id: int):
+    """Delete user by ID"""
+    try:
+        deleted = await UserCRUD.delete_user(user_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        logger.info(f"Deleted user with ID: {user_id}")
+        return {"message": "User deleted successfully", "user_id": user_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete user {user_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # Embedding Management Endpoints
-@app.get("/documents/{document_id}/embeddings/",
+@app.get("/documents/{document_id}/embeddings",
          summary="Get document embeddings",
          description="Get all embedding vectors and metadata for a specific document",
          tags=["Embeddings"])
@@ -428,15 +600,13 @@ async def get_document_embeddings(document_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/documents/{document_id}/embeddings/",
+@app.post("/documents/{document_id}/embeddings",
           summary="Create document embedding",
           description="Generate a new embedding vector for an existing document with specified model/provider",
           tags=["Embeddings"])
 async def create_document_embedding(
     document_id: int,
-    user_id: int = Form(...),
-    model_name: Optional[str] = Form(None),
-    provider_name: Optional[str] = Form(None)
+    embedding_request: EmbeddingCreateRequest
 ):
     """Create a new embedding for existing document"""
     try:
@@ -449,13 +619,13 @@ async def create_document_embedding(
         embedding = await embedding_provider.get_embedding(document.content)
         
         # Use current provider info if not specified
-        final_model_name = model_name or embedding_provider.__class__.__name__.replace('Provider', '').lower()
-        final_provider_name = provider_name or embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower()
+        final_model_name = embedding_request.model_name or embedding_provider.__class__.__name__.replace('Provider', '').lower()
+        final_provider_name = embedding_request.provider_name or embedding_provider.__class__.__name__.replace('EmbeddingProvider', '').lower()
         
         # Create embedding
         embedding_create = EmbeddingCreate(
             document_id=document_id,
-            user_id=user_id,
+            user_id=embedding_request.user_id,
             model_name=final_model_name,
             provider_name=final_provider_name
         )
@@ -481,7 +651,96 @@ async def create_document_embedding(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/search/similarity/", 
+@app.post("/search/similarity",
+          response_model=SimilaritySearchResponse,
+          summary="Similarity search with JSON",
+          description="Search for similar documents using vector embeddings with JSON request body",
+          tags=["Search"],
+          responses={
+              200: {
+                  "description": "Search results returned successfully",
+                  "content": {
+                      "application/json": {
+                          "example": {
+                              "results": [
+                                  {
+                                      "id": 1,
+                                      "title": "AI Research Paper",
+                                      "content": "This paper discusses artificial intelligence and machine learning approaches...",
+                                      "similarity": 0.95,
+                                      "created_at": "2025-09-14T09:30:00Z",
+                                      "embedding_info": {
+                                          "user_id": 1,
+                                          "model_name": "gpt-5-mini",
+                                          "provider_name": "modelslab"
+                                      }
+                                  },
+                                  {
+                                      "id": 2,
+                                      "title": "ML Tutorial",
+                                      "content": "Introduction to machine learning concepts and algorithms...",
+                                      "similarity": 0.87,
+                                      "created_at": "2025-09-14T08:15:00Z",
+                                      "embedding_info": {
+                                          "user_id": 2,
+                                          "model_name": "gpt-5-mini", 
+                                          "provider_name": "modelslab"
+                                      }
+                                  }
+                              ],
+                              "total": 2,
+                              "search_metadata": {
+                                  "query": "artificial intelligence machine learning",
+                                  "limit": 10,
+                                  "threshold": 0.8,
+                                  "user_id": 1,
+                                  "model_name": "gpt-5-mini",
+                                  "provider_name": "modelslab"
+                              }
+                          }
+                      }
+                  }
+              }
+          })
+async def similarity_search_json(search_request: SimilaritySearchRequest):
+    """Search for similar documents using JSON request"""
+    try:
+        # Generate query embedding
+        query_embedding = await embedding_provider.get_embedding(search_request.query)
+        
+        # Perform similarity search
+        from api.crud import EmbeddingCRUD
+        results = await EmbeddingCRUD.similarity_search(
+            query_embedding=query_embedding,
+            limit=search_request.limit,
+            threshold=search_request.threshold,
+            user_id=search_request.user_id,
+            model_name=search_request.model_name,
+            provider_name=search_request.provider_name
+        )
+        
+        response = SimilaritySearchResponse(
+            results=results,
+            total=len(results),
+            search_metadata={
+                "query": search_request.query,
+                "limit": search_request.limit,
+                "threshold": search_request.threshold,
+                "user_id": search_request.user_id,
+                "model_name": search_request.model_name,
+                "provider_name": search_request.provider_name
+            }
+        )
+        
+        logger.info(f"Similarity search completed: {len(results)} results")
+        return response
+        
+    except Exception as e:
+        logger.error(f"Failed to perform similarity search: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/search/similarity", 
          response_model=SimilaritySearchResponse,
          summary="Pencarian kemiripan dokumen",
          description="Cari dokumen yang mirip dengan teks query menggunakan vektor embedding. Query dikirim lewat parameter 'query'. Bisa difilter dengan document_id jika ingin membatasi ke dokumen tertentu. Limit dan threshold tetap di query string.",

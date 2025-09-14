@@ -7,6 +7,14 @@ class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
     email: Optional[str] = Field(None, pattern=r'^[^@]+@[^@]+\.[^@]+$')
 
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "username": "john_doe",
+                "email": "john@example.com"
+            }
+        }
+
 
 class UserResponse(BaseModel):
     id: int
@@ -25,6 +33,18 @@ class DocumentCreate(BaseModel):
     file_type: Optional[str] = None
     file_size: Optional[int] = None
     uploaded_by: Optional[int] = None
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "title": "Sample Document",
+                "content": "This is the content of my document. It contains important information about the topic.",
+                "file_name": "sample.txt",
+                "file_type": "text/plain",
+                "file_size": 1024,
+                "uploaded_by": 1
+            }
+        }
 
 
 class DocumentResponse(BaseModel):
@@ -51,6 +71,21 @@ class EmbeddingCreate(BaseModel):
     chunk_content: Optional[str] = None
 
 
+class EmbeddingCreateRequest(BaseModel):
+    user_id: int
+    model_name: Optional[str] = None
+    provider_name: Optional[str] = None
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "user_id": 1,
+                "model_name": "gpt-5-mini",
+                "provider_name": "modelslab"
+            }
+        }
+
+
 class EmbeddingResponse(BaseModel):
     id: int
     document_id: int
@@ -73,6 +108,18 @@ class SimilaritySearchRequest(BaseModel):
     user_id: Optional[int] = None
     model_name: Optional[str] = None
     provider_name: Optional[str] = None
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "query": "artificial intelligence machine learning",
+                "limit": 10,
+                "threshold": 0.8,
+                "user_id": 1,
+                "model_name": "gpt-5-mini",
+                "provider_name": "modelslab"
+            }
+        }
 
 
 class SimilaritySearchResult(BaseModel):

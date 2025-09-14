@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # Logging
     log_level: str = "INFO"
     
+    # API Security
+    api_key: str = "your-secret-api-key" 
+    
     class Config:
         env_file = ".env"
         case_sensitive = False
